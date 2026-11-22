@@ -1,3 +1,6 @@
+# Every text file is stored and checked out with LF, on every machine.
+* text=auto eol=lf
+
 # Shell scripts must keep LF even when checked out on Windows. With CRLF, bash
 # fails on the shebang line with a "bad interpreter: no such file" error.
 *.sh text eol=lf
