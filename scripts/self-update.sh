@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# Called from a SessionStart hook. Keeps this machine's ~/.claude in step with the repo.
+# Called from a SessionStart hook. Keeps this machine's ~/.claude in step with the repo,
+# and pulls the optional ~/ruben-dev-toolkit clone when there is one.
 #
 # Silent by design, with one exception: when it actually pulls an update it prints a
 # {"systemMessage": ...} line telling the user to restart. The new config cannot apply to
@@ -21,6 +22,7 @@ exec 3>&1
 exec >/dev/null 2>&1
 
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd)" || exit 0
+toolkit_dir="$HOME/ruben-dev-toolkit"
 stamp="$HOME/.claude/.claude-config-checked"
 logfile="$HOME/.claude/claude-config-update.log"
 # Seconds, not hours: the point is to check on every restart. This only exists to collapse
@@ -84,54 +86,85 @@ if [ -f "$stamp" ]; then
     if [ "$age" -lt "$interval_seconds" ]; then log "same restart (${age}s since last check), skipping"; exit 0; fi
 fi
 
-cd "$repo_dir" || { log "cd failed"; exit 0; }
-git rev-parse --git-dir >/dev/null 2>&1 || { log "not a git repo"; exit 0; }
-
 # Stamp before the network call, not after, so the other firings of this same restart see
 # it even if the network call is slow or fails.
 mkdir -p "$(dirname "$stamp")"
 touch "$stamp"
 
-# Never touch a tree with local work in it. The user gets to resolve that themselves.
-[ -z "$(git status --porcelain)" ] || { log "dirty tree, skipping"; exit 0; }
+# Pulls the clone in $1. Returns 0 only when it pulled something, and leaves the commit it
+# came from in old_sha.
+pull_repo() {
+    local dir="$1" branch remote_sha local_sha
+    cd "$dir" || { log "cd failed: $dir"; return 1; }
+    # The clone itself, never a parent repo that happens to contain the folder.
+    [ -e .git ] || { log "not a git repo: $dir"; return 1; }
+    git rev-parse --git-dir >/dev/null 2>&1 || { log "not a git repo: $dir"; return 1; }
 
-branch="$(git rev-parse --abbrev-ref HEAD)" || { log "no branch"; exit 0; }
-[ "$branch" != "HEAD" ] || { log "detached HEAD"; exit 0; }
-log "branch=$branch"
+    # Never touch a tree with local work in it. The user gets to resolve that themselves.
+    [ -z "$(git status --porcelain)" ] || { log "dirty tree, skipping $dir"; return 1; }
 
-# ls-remote asks for one ref and downloads no objects, so the common
-# "already up to date" case costs a single cheap round trip.
-remote_sha="$(git ls-remote origin "refs/heads/$branch" 2>/dev/null | cut -f1)" || { log "ls-remote failed (exit)"; exit 0; }
-[ -n "$remote_sha" ] || { log "ls-remote returned nothing"; exit 0; }
+    branch="$(git rev-parse --abbrev-ref HEAD)" || { log "no branch"; return 1; }
+    [ "$branch" != "HEAD" ] || { log "detached HEAD"; return 1; }
+    log "$(basename "$dir") branch=$branch"
 
-local_sha="$(git rev-parse HEAD)" || { log "rev-parse failed"; exit 0; }
-log "local=${local_sha:0:7} remote=${remote_sha:0:7}"
-if [ "$local_sha" = "$remote_sha" ]; then log "already current"; exit 0; fi
+    # ls-remote asks for one ref and downloads no objects, so the common
+    # "already up to date" case costs a single cheap round trip.
+    remote_sha="$(git ls-remote origin "refs/heads/$branch" 2>/dev/null | cut -f1)" || { log "ls-remote failed (exit)"; return 1; }
+    [ -n "$remote_sha" ] || { log "ls-remote returned nothing"; return 1; }
 
-# Local commits that have not been pushed yet are not an update to fetch. Without this,
-# a machine that is ahead of origin pulls nothing, reinstalls, and nags on every restart.
-if git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then log "local is ahead of remote"; exit 0; fi
+    local_sha="$(git rev-parse HEAD)" || { log "rev-parse failed"; return 1; }
+    log "local=${local_sha:0:7} remote=${remote_sha:0:7}"
+    if [ "$local_sha" = "$remote_sha" ]; then log "already current"; return 1; fi
 
-# --ff-only: if the branches have diverged, stop rather than create a merge commit
-# nobody asked for.
-git pull --ff-only origin "$branch" || { log "pull failed"; exit 0; }
-log "pulled to $(git rev-parse --short HEAD)"
+    # Local commits that have not been pushed yet are not an update to fetch. Without this,
+    # a machine that is ahead of origin pulls nothing, reinstalls, and nags on every restart.
+    if git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then log "local is ahead of remote"; return 1; fi
 
-bash "$repo_dir/scripts/install.sh" || { log "installer failed"; exit 0; }
-log "installer ok"
+    # --ff-only: if the branches have diverged, stop rather than create a merge commit
+    # nobody asked for.
+    git pull --ff-only origin "$branch" || { log "pull failed"; return 1; }
+    log "pulled to $(git rev-parse --short HEAD)"
+    old_sha="$local_sha"
+}
 
-# Name the files the user will notice, not the commit subject. tr strips anything that
-# would need JSON escaping, so the message cannot produce malformed output.
-changed="$(git diff --name-only "$local_sha" HEAD -- home/ \
-    | sed 's|^home/||' \
-    | paste -sd', ' - \
-    | tr -cd 'A-Za-z0-9._/, -')"
+# Prints the files under the given folders that changed since old_sha. tr strips anything
+# that would need JSON escaping, so the message cannot produce malformed output.
+changed_under() {
+    git diff --name-only "$old_sha" HEAD -- "$@" \
+        | sed 's|^home/||' \
+        | paste -sd', ' - \
+        | tr -cd 'A-Za-z0-9._/, -'
+}
 
-if [ -n "$changed" ]; then
-    message="Claude config updated: $changed. Restart Claude Code to apply it."
-else
-    message="Claude config repo updated (no changes to installed files)."
+# In a function, so bash has read all of it before a pull replaces this very file.
+main() {
+local message="" old_sha="" changed python_bin candidate
+
+if pull_repo "$repo_dir"; then
+    if bash "$repo_dir/scripts/install.sh"; then
+        log "installer ok"
+        # Name the files the user will notice, not the commit subject.
+        changed="$(changed_under home/)"
+        if [ -n "$changed" ]; then
+            message="Claude config updated: $changed. Restart Claude Code to apply it."
+        else
+            message="Claude config repo updated (no changes to installed files)."
+        fi
+    else
+        log "installer failed"
+    fi
 fi
+
+# Optional, see home/skills/ruben-dev-add-toolkit. Claude Code reads the rules and skills
+# straight from the clone, so the pull is the whole update.
+if [ -d "$toolkit_dir" ] && pull_repo "$toolkit_dir"; then
+    changed="$(changed_under rules/ skills/)"
+    if [ -n "$changed" ]; then
+        message="${message:+$message }Dev toolkit updated: $changed. Restart Claude Code to apply it."
+    fi
+fi
+
+[ -n "$message" ] || exit 0
 
 # Two channels on purpose. systemMessage is meant for the user but Claude Code only
 # surfaces hook output when a hook errors or is slow, so a successful SessionStart hook
@@ -172,3 +205,6 @@ printf '%s
 log "notice parked for the next prompt"
 
 exit 0
+}
+
+main

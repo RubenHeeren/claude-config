@@ -48,6 +48,11 @@ Get-ChildItem (Join-Path $repoHome 'output-styles') -Filter *.md | ForEach-Objec
                  -Destination (Join-Path $claudeDir "output-styles\$($_.Name)")
 }
 
+Get-ChildItem (Join-Path $repoHome 'skills') -Directory | ForEach-Object {
+    Copy-Tracked -Source (Join-Path $_.FullName 'SKILL.md') `
+                 -Destination (Join-Path $claudeDir "skills\$($_.Name)\SKILL.md")
+}
+
 if (-not $Activate) {
     Write-Host ""
     Write-Host "Files are installed but nothing is switched on. Re-run with -Activate to set"

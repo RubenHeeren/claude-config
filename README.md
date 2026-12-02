@@ -13,6 +13,13 @@ Set up my Claude Code config from https://github.com/RubenHeeren/claude-config
 - Run the installer with the activate flag: scripts/install.ps1 -Activate on Windows,
   scripts/install.sh --activate on macOS or Linux.
 - Show me exactly what the installer printed.
+- Then ask me this, word for word:
+  "Do you also want ruben-dev-toolkit? It adds working rules and UX principles for Claude,
+  plus skills to plan, triage, build, review and test tickets in Jira, GitHub Issues, Azure
+  Boards or Snug Planner. It updates itself, and you can add or remove it later.
+  https://github.com/RubenHeeren/ruben-dev-toolkit"
+- If I say yes, read ~/claude-config/home/skills/ruben-dev-add-toolkit/SKILL.md and follow it
+  from step 2.
 - Then tell me to restart Claude Code.
 
 Change nothing else in ~/.claude.
@@ -45,10 +52,17 @@ Restart Claude Code afterwards either way.
 |---|---|---|
 | `home/CLAUDE.md` | `~/.claude/CLAUDE.md` | Writing style for everything I ship: UI copy, release notes, commit messages, docs |
 | `home/output-styles/direct-no-bs.md` | `~/.claude/output-styles/direct-no-bs.md` | How Claude talks to me |
+| `home/skills/ruben-dev-add-toolkit/` | `~/.claude/skills/ruben-dev-add-toolkit/` | Adds, changes or removes the optional dev toolkit, only when I ask |
 
-The two are deliberately separate. `CLAUDE.md` is appended context and governs the text that
+The first two are deliberately separate. `CLAUDE.md` is appended context and governs the text that
 gets written into files. An output style replaces part of the system prompt and governs the
 conversation. Mixing them makes both unreliable.
+
+## The optional dev toolkit
+
+[ruben-dev-toolkit](https://github.com/RubenHeeren/ruben-dev-toolkit) adds working rules, UX
+principles and ticket skills. Run `/ruben-dev-add-toolkit` to add, change or remove it. Nothing is added until you
+say yes.
 
 ## What the installer does
 
@@ -77,7 +91,8 @@ if it is missing. The PowerShell one has no dependency.
 
 The `SessionStart` hook compares `HEAD` against `origin` with `git ls-remote`, which
 downloads no objects, so the usual "already current" case is one cheap round trip. When the
-remote is ahead it pulls fast-forward only and re-runs the installer.
+remote is ahead it pulls fast-forward only and re-runs the installer. When
+`~/ruben-dev-toolkit` exists, the hook pulls that clone the same way.
 
 It checks on every restart. `SessionStart` fires about five times per restart, so a 30
 second guard collapses that burst into one check; any real restart is minutes apart and is

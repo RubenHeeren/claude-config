@@ -47,6 +47,11 @@ for style in "$repo_home"/output-styles/*.md; do
     copy_tracked "$style" "$claude_dir/output-styles/$(basename "$style")"
 done
 
+for skill in "$repo_home"/skills/*/SKILL.md; do
+    [ -e "$skill" ] || continue
+    copy_tracked "$skill" "$claude_dir/skills/$(basename "$(dirname "$skill")")/SKILL.md"
+done
+
 if [ "$activate" -eq 0 ]; then
     cat <<'MSG'
 
