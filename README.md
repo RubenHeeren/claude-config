@@ -92,7 +92,8 @@ if it is missing. The PowerShell one has no dependency.
 The `SessionStart` hook compares `HEAD` against `origin` with `git ls-remote`, which
 downloads no objects, so the usual "already current" case is one cheap round trip. When the
 remote is ahead it pulls fast-forward only and re-runs the installer. When
-`~/ruben-dev-toolkit` exists, the hook pulls that clone the same way.
+`~/ruben-dev-toolkit` exists and Claude Code loads its rules or its plugin, the hook pulls that
+clone the same way.
 
 It checks on every restart. `SessionStart` fires about five times per restart, so a 30
 second guard collapses that burst into one check; any real restart is minutes apart and is

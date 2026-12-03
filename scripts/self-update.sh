@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Called from a SessionStart hook. Keeps this machine's ~/.claude in step with the repo,
-# and pulls the optional ~/ruben-dev-toolkit clone when there is one.
+# and pulls the optional ~/ruben-dev-toolkit clone when Claude Code loads something from it.
 #
 # Silent by design, with one exception: when it actually pulls an update it prints a
 # {"systemMessage": ...} line telling the user to restart. The new config cannot apply to
@@ -136,6 +136,13 @@ changed_under() {
         | tr -cd 'A-Za-z0-9._/, -'
 }
 
+# A clone nothing loads must not be pulled, or the notice asks for a restart that changes
+# nothing. In use means a rule file or CLAUDE.md imports its rules, or its plugin is enabled.
+toolkit_in_use() {
+    grep -Eqs '^@.*ruben-dev-toolkit/rules/' "$HOME/.claude/CLAUDE.md" "$HOME/.claude/rules/"*.md && return 0
+    grep -Eqs '"ruben-dev-toolkit@[^"]*"[[:space:]]*:[[:space:]]*true' "$HOME/.claude/settings.json"
+}
+
 # In a function, so bash has read all of it before a pull replaces this very file.
 main() {
 local message="" old_sha="" changed python_bin candidate
@@ -157,7 +164,9 @@ fi
 
 # Optional, see home/skills/ruben-dev-add-toolkit. Claude Code reads the rules and skills
 # straight from the clone, so the pull is the whole update.
-if [ -d "$toolkit_dir" ] && pull_repo "$toolkit_dir"; then
+if [ -d "$toolkit_dir" ] && ! toolkit_in_use; then
+    log "toolkit not in use, skipping"
+elif [ -d "$toolkit_dir" ] && pull_repo "$toolkit_dir"; then
     changed="$(changed_under rules/ skills/)"
     if [ -n "$changed" ]; then
         message="${message:+$message }Dev toolkit updated: $changed. Restart Claude Code to apply it."
